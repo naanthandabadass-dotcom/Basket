@@ -1,0 +1,513 @@
+package com.example.basket
+
+import android.os.Bundle
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Pine = Color(0xFF204F3D)
+private val PineDark = Color(0xFF183F31)
+private val Oat = Color(0xFFF8F7F1)
+private val Lime = Color(0xFFD7F28B)
+private val Sage = Color(0xFFE5EDE0)
+private val Sage2 = Color(0xFFF0F3EB)
+private val Ink = Color(0xFF26332B)
+private val Muted = Color(0xFF788078)
+private val Line = Color(0xFFE7E7DC)
+
+data class GroceryItem(
+    val id: Long,
+    val name: String,
+    val quantity: Int,
+    val category: String,
+    val checked: Boolean
+)
+
+private enum class Page { HOME, ADD, LIST, SETTINGS, ABOUT }
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.rgb(248,247,241)
+        window.navigationBarColor = android.graphics.Color.rgb(248,247,241)
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+        setContent {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = Pine, secondary = Lime, background = Oat,
+                    surface = Color.White, onPrimary = Color.White,
+                    onBackground = Ink, onSurface = Ink
+                )
+            ) {
+                BasketApp(this)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BasketApp(context: Context) {
+    val prefs = remember { context.getSharedPreferences("basket_store", Context.MODE_PRIVATE) }
+    var items by remember { mutableStateOf(loadItems(prefs)) }
+    var page by remember { mutableStateOf(Page.HOME) }
+    var previousPage by remember { mutableStateOf(Page.SETTINGS) }
+    var reminders by remember { mutableStateOf(prefs.getBoolean("reminders", false)) }
+    var showChecked by remember { mutableStateOf(prefs.getBoolean("show_checked", true)) }
+
+    fun persist(newItems: List<GroceryItem>) {
+        items = newItems
+        prefs.edit().putString("items", JSONArray().apply {
+            newItems.forEach { item ->
+                put(JSONObject().apply {
+                    put("id", item.id); put("name", item.name)
+                    put("quantity", item.quantity); put("category", item.category)
+                    put("checked", item.checked)
+                })
+            }
+        }.toString()).apply()
+    }
+
+    fun openAbout() { previousPage = page; page = Page.ABOUT }
+
+    Scaffold(
+        containerColor = Oat,
+        bottomBar = {
+            if (page == Page.HOME || page == Page.LIST || page == Page.SETTINGS) {
+                BottomNavigation(page) { page = it }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).background(Oat)) {
+            when (page) {
+                Page.HOME -> HomeScreen(
+                    items = items, onAdd = { page = Page.ADD },
+                    onList = { page = Page.LIST }, onSettings = { page = Page.SETTINGS }
+                )
+                Page.ADD -> AddScreen(
+                    onBack = { page = Page.LIST },
+                    onSave = { name, qty, category ->
+                        persist(items + GroceryItem(System.currentTimeMillis(), name.trim(), qty, category, false))
+                        page = Page.LIST
+                    }
+                )
+                Page.LIST -> ListScreen(
+                    items = items, showChecked = showChecked,
+                    onAdd = { page = Page.ADD },
+                    onToggle = { item -> persist(items.map { if (it.id == item.id) it.copy(checked = !it.checked) else it }) },
+                    onHome = { page = Page.HOME }, onSettings = { page = Page.SETTINGS }
+                )
+                Page.SETTINGS -> SettingsScreen(
+                    reminders = reminders, showChecked = showChecked,
+                    onReminders = { reminders = it; prefs.edit().putBoolean("reminders", it).apply() },
+                    onShowChecked = { showChecked = it; prefs.edit().putBoolean("show_checked", it).apply() },
+                    onAbout = { openAbout() }
+                )
+                Page.ABOUT -> AboutScreen(onBack = { page = previousPage })
+            }
+        }
+    }
+}
+
+private fun loadItems(prefs: android.content.SharedPreferences): List<GroceryItem> {
+    val raw = prefs.getString("items", null) ?: return listOf(
+        GroceryItem(1, "Baby spinach", 1, "Produce", false),
+        GroceryItem(2, "Oat milk", 2, "Pantry", false),
+        GroceryItem(3, "Sourdough", 1, "Other", false),
+        GroceryItem(4, "Lemons", 3, "Produce", true),
+        GroceryItem(5, "Greek-yogurt", 1, "Pantry", true)
+    ).also { seed ->
+        prefs.edit().putString("items", JSONArray().apply {
+            seed.forEach { item -> put(JSONObject().apply {
+                put("id", item.id); put("name", item.name); put("quantity", item.quantity)
+                put("category", item.category); put("checked", item.checked)
+            }) }
+        }.toString()).apply()
+    }
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            GroceryItem(o.getLong("id"), o.getString("name"), o.getInt("quantity"),
+                o.optString("category", "Other"), o.optBoolean("checked", false))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+@Composable
+private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 12.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun Eyebrow(text: String) {
+    Text(text.uppercase(), color = Pine, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+}
+
+@Composable
+private fun Heading(text: String, size: Int = 31) {
+    Text(text, color = Ink, fontSize = size.sp, lineHeight = (size + 2).sp,
+        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal)
+}
+
+@Composable
+private fun Body(text: String, color: Color = Muted, size: Int = 12) {
+    Text(text, color = color, fontSize = size.sp, lineHeight = (size + 4).sp)
+}
+
+@Composable
+private fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp))
+            .background(Pine).clickable { onClick() },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun SoftButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp))
+            .background(Sage).clickable { onClick() },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Add, null, tint = Pine, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(text, color = Pine, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun HomeScreen(items: List<GroceryItem>, onAdd: () -> Unit, onList: () -> Unit, onSettings: () -> Unit) {
+    val checked = items.count { it.checked }
+    val next = items.firstOrNull { !it.checked }
+    ScreenColumn {
+        Eyebrow("Basket / Home")
+        Spacer(Modifier.height(7.dp))
+        Heading("Shop a little\nsmarter.", 32)
+        Body("One simple list for your next grocery run.")
+        Spacer(Modifier.height(18.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pine).padding(16.dp)) {
+            EyebrowLight("Next shop")
+            Spacer(Modifier.height(5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$checked of ${items.size}", color = Color.White, fontSize = 30.sp, fontFamily = FontFamily.Serif)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Default.ShoppingBag, null, tint = Lime, modifier = Modifier.size(48.dp))
+            }
+            BodyLight("items checked off")
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFF6F8C7A))) {
+                Box(Modifier.fillMaxWidth(if (items.isEmpty()) 0f else checked.toFloat()/items.size).fillMaxHeight()
+                    .clip(CircleShape).background(Lime))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Lime)
+                .clickable { onList() }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center) {
+                Icon(Icons.Default.ArrowForward, null, tint = Pine, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("View grocery list", color = Pine, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        SoftButton("+ Add item", onClick = onAdd)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(13.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(Sage), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.FormatListBulleted, null, tint = Pine, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Next on your list", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Body(if (next == null) "Everything is checked off" else "${next.name} · ${next.quantity} ${unitFor(next)}", size = 10)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EyebrowLight(text: String) {
+    Text(text.uppercase(), color = Lime, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+}
+@Composable
+private fun BodyLight(text: String) { Text(text, color = Color.White.copy(alpha = .85f), fontSize = 10.sp) }
+
+@Composable
+private fun AddScreen(onBack: () -> Unit, onSave: (String, Int, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var qty by remember { mutableIntStateOf(1) }
+    var category by remember { mutableStateOf("Produce") }
+    var error by remember { mutableStateOf(false) }
+    ScreenColumn {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onBack() }) {
+            Icon(Icons.Default.ArrowBack, null, tint = Pine, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(7.dp)); Text("List", color = Pine, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(16.dp))
+        Eyebrow("Basket / List")
+        Spacer(Modifier.height(5.dp))
+        Heading("Add item", 31)
+        Body("What do you need on your next shop?")
+        Spacer(Modifier.height(18.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(15.dp)).padding(13.dp)) {
+            Text("Item name", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(7.dp))
+            BasicTextField(value = name, onValueChange = { name = it; error = false },
+                singleLine = true, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .background(Oat).padding(12.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Ink, fontSize = 12.sp),
+                decorationBox = { inner -> Box { if (name.isEmpty()) Text("e.g. Cherry tomatoes", color = Color(0xFF9A9D94), fontSize = 12.sp); inner() } })
+            if (error) Text("Enter an item name before saving.", color = Color(0xFFB3473D), fontSize = 10.sp)
+            Spacer(Modifier.height(14.dp))
+            Text("Quantity", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Body("Number of units", size = 9)
+            Spacer(Modifier.height(7.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                SmallRoundButton("−") { if (qty > 1) qty-- }
+                Text("$qty", modifier = Modifier.width(34.dp), textAlign = TextAlign.Center, color = Ink, fontSize = 13.sp)
+                SmallRoundButton("+") { qty++ }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Category", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(7.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Produce", "Pantry", "Other").forEach { choice ->
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (category == choice) Sage else Oat)
+                        .border(1.dp, if (category == choice) Color(0xFFD5E3D2) else Line, RoundedCornerShape(8.dp))
+                        .clickable { category = choice }.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(choice, color = Pine, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        PrimaryButton("Save item") {
+            if (name.isBlank()) error = true else onSave(name, qty, category)
+        }
+        Spacer(Modifier.height(9.dp))
+        Body("Enter an item name before saving.", size = 10)
+    }
+}
+
+@Composable
+private fun SmallRoundButton(text: String, onClick: () -> Unit) {
+    Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Sage).clickable { onClick() },
+        contentAlignment = Alignment.Center) {
+        Text(text, color = Pine, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ListScreen(
+    items: List<GroceryItem>, showChecked: Boolean, onAdd: () -> Unit, onToggle: (GroceryItem) -> Unit,
+    onHome: () -> Unit, onSettings: () -> Unit
+) {
+    val toBuy = items.filter { !it.checked }
+    val checked = items.filter { it.checked }
+    ScreenColumn {
+        Eyebrow("Basket / List")
+        Spacer(Modifier.height(5.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Heading("Grocery list", 30)
+                Body("${toBuy.size} to buy · ${checked.size} checked off")
+            }
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Sage).clickable { onAdd() },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Add, null, tint = Pine)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+            item { Eyebrow("To buy") }
+            if (toBuy.isEmpty()) item { EmptyCard("Nothing left to buy") }
+            items(toBuy, key = { it.id }) { item -> GroceryRow(item, onToggle) }
+            if (showChecked) {
+                item { Eyebrow("Checked off") }
+                if (checked.isEmpty()) item { EmptyCard("Checked items will appear here") }
+                items(checked, key = { it.id }) { item -> GroceryRow(item, onToggle) }
+            }
+            item { Spacer(Modifier.height(2.dp)); Body("Tap an item to check it off or bring it back.", size = 10) }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCard(text: String) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White)
+        .border(1.dp, Line, RoundedCornerShape(12.dp)).padding(15.dp)) { Body(text) }
+}
+
+@Composable
+private fun GroceryRow(item: GroceryItem, onToggle: (GroceryItem) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White)
+        .border(1.dp, Line, RoundedCornerShape(11.dp)).clickable { onToggle(item) }.padding(horizontal = 11.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
+            .background(if (item.checked) Pine else Color.White)
+            .border(1.dp, if (item.checked) Pine else Line, RoundedCornerShape(5.dp)),
+            contentAlignment = Alignment.Center) {
+            if (item.checked) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(item.name, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text("${item.quantity} ${unitFor(item)}", color = Muted, fontSize = 9.sp)
+    }
+}
+
+private fun unitFor(item: GroceryItem): String = when {
+    item.name.equals("Baby spinach", true) -> if (item.quantity == 1) "bag" else "bags"
+    item.name.equals("Oat milk", true) -> if (item.quantity == 1) "carton" else "cartons"
+    item.name.equals("Sourdough", true) -> if (item.quantity == 1) "loaf" else "loaves"
+    item.name.equals("Lemons", true) -> if (item.quantity == 1) "piece" else "pieces"
+    item.name.equals("Greek-yogurt", true) -> if (item.quantity == 1) "tub" else "tubs"
+    else -> if (item.quantity == 1) "unit" else "units"
+}
+
+@Composable
+private fun SettingsScreen(
+    reminders: Boolean, showChecked: Boolean, onReminders: (Boolean) -> Unit,
+    onShowChecked: (Boolean) -> Unit, onAbout: () -> Unit
+) {
+    ScreenColumn {
+        Eyebrow("Basket / Preferences")
+        Spacer(Modifier.height(5.dp))
+        Heading("Settings", 31)
+        Body("Make Basket work the way you shop.")
+        Spacer(Modifier.height(20.dp))
+        Eyebrow("Preferences")
+        Spacer(Modifier.height(9.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp)) {
+            PreferenceRow(Icons.Default.Notifications, "Shop reminders", "Get a nudge before shopping.", reminders, onReminders)
+            HorizontalDivider(color = Line)
+            PreferenceRow(Icons.Default.CheckCircle, "Show checked items", "Keep completed items visible.", showChecked, onShowChecked)
+        }
+        Spacer(Modifier.height(18.dp))
+        Eyebrow("App")
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(13.dp)).clickable { onAbout() }.padding(13.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Info, null, tint = Pine, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("About Basket", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Body("What it does and the version", size = 9)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = Muted)
+        }
+    }
+}
+
+@Composable
+private fun PreferenceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String,
+                          checked: Boolean, onChecked: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(31.dp).clip(CircleShape).background(Sage), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Pine, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Body(subtitle, size = 9)
+        }
+        Switch(checked = checked, onCheckedChange = onChecked,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Pine,
+                uncheckedThumbColor = Color.White, uncheckedTrackColor = Color(0xFFB8C3B9)))
+    }
+}
+
+@Composable
+private fun AboutScreen(onBack: () -> Unit) {
+    ScreenColumn {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onBack() }) {
+            Icon(Icons.Default.ArrowBack, null, tint = Pine, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(7.dp)); Text("Settings", color = Pine, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(17.dp))
+        Eyebrow("Basket / App info")
+        Spacer(Modifier.height(5.dp))
+        Heading("About Basket", 31)
+        Body("A little less to remember at the store.")
+        Spacer(Modifier.height(17.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Sage).padding(16.dp)) {
+            Box(Modifier.size(31.dp).clip(RoundedCornerShape(9.dp)).background(Pine), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.ShoppingBag, null, tint = Lime, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Made for the weekly\nshop.", color = Ink, fontFamily = FontFamily.Serif, fontSize = 22.sp, lineHeight = 24.sp)
+            Spacer(Modifier.height(6.dp))
+            Body("Save what you need, check things off as you go, and head home with everything on your list.", size = 11)
+        }
+        Spacer(Modifier.height(17.dp))
+        Eyebrow("App details")
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(10.dp)).padding(13.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Version", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("1.0.0", color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun BottomNavigation(current: Page, onSelect: (Page) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Color.White).border(width = 1.dp, color = Line)
+        .navigationBarsPadding().height(58.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically) {
+        NavItem("Home", Icons.Default.Home, current == Page.HOME) { onSelect(Page.HOME) }
+        NavItem("List", Icons.Default.FormatListBulleted, current == Page.LIST) { onSelect(Page.LIST) }
+        NavItem("Settings", Icons.Default.Tune, current == Page.SETTINGS) { onSelect(Page.SETTINGS) }
+    }
+}
+
+@Composable
+private fun NavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, onClick: () -> Unit) {
+    Column(Modifier.width(78.dp).clip(RoundedCornerShape(10.dp)).clickable { onClick() }.padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.width(34.dp).height(23.dp).clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Sage else Color.Transparent), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = if (selected) Pine else Muted, modifier = Modifier.size(16.dp))
+        }
+        Text(label, color = if (selected) Pine else Muted, fontSize = 9.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+    }
+}
