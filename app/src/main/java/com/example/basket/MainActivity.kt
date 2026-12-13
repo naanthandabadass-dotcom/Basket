@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,6 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,8 +127,81 @@ class MainActivity : ComponentActivity() {
                     onBackground = Ink, onSurface = Ink
                 )
             ) {
-                BasketApp(this)
+                BasketLaunch(this)
             }
+        }
+    }
+}
+
+@Composable
+private fun BasketLaunch(context: Context) {
+    var showSplash by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        delay(2400)
+        showSplash = false
+    }
+
+    if (showSplash) {
+        AnimatedBasketSplash()
+    } else {
+        BasketApp(context)
+    }
+}
+
+@Composable
+private fun AnimatedBasketSplash() {
+    var logoVisible by remember { mutableStateOf(false) }
+    var taglineVisible by remember { mutableStateOf(false) }
+    val logoScale by animateFloatAsState(
+        targetValue = if (logoVisible) 1f else 0.72f,
+        animationSpec = tween(durationMillis = 850),
+        label = "basketLogoScale"
+    )
+    val logoAlpha by animateFloatAsState(
+        targetValue = if (logoVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 700),
+        label = "basketLogoAlpha"
+    )
+    val taglineAlpha by animateFloatAsState(
+        targetValue = if (taglineVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 650),
+        label = "basketTaglineAlpha"
+    )
+
+    LaunchedEffect(Unit) {
+        logoVisible = true
+        delay(1050)
+        taglineVisible = true
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF258F88)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.basket_logo),
+                contentDescription = "Basket logo",
+                modifier = Modifier
+                    .size(236.dp)
+                    .scale(logoScale)
+                    .alpha(logoAlpha)
+            )
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = "Your shopping, beautifully organized.",
+                color = Color(0xFFFFE4B8),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.alpha(taglineAlpha)
+            )
         }
     }
 }
@@ -909,7 +989,7 @@ private fun AboutScreen(onBack: () -> Unit) {
             .border(1.dp, Line, RoundedCornerShape(10.dp)).padding(13.dp),
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Version", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("2.0.0", color = Muted, fontSize = 10.sp)
+            Text("2.1.0", color = Muted, fontSize = 10.sp)
         }
     }
 }
