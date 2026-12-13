@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +58,7 @@ class MainActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility =
             android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
-            android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                    android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         setContent {
             MaterialTheme(
@@ -81,6 +82,8 @@ private fun BasketApp(context: Context) {
     var previousPage by remember { mutableStateOf(Page.SETTINGS) }
     var reminders by remember { mutableStateOf(prefs.getBoolean("reminders", false)) }
     var showChecked by remember { mutableStateOf(prefs.getBoolean("show_checked", true)) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     fun persist(newItems: List<GroceryItem>) {
         items = newItems
@@ -103,7 +106,8 @@ private fun BasketApp(context: Context) {
             if (page == Page.HOME || page == Page.LIST || page == Page.SETTINGS) {
                 BottomNavigation(page) { page = it }
             }
-        }
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).background(Oat)) {
             when (page) {
@@ -122,6 +126,29 @@ private fun BasketApp(context: Context) {
                     items = items, showChecked = showChecked,
                     onAdd = { page = Page.ADD },
                     onToggle = { item -> persist(items.map { if (it.id == item.id) it.copy(checked = !it.checked) else it }) },
+                    onEdit = { item, name, quantity, category ->
+                        persist(items.map { if (it.id == item.id) it.copy(name = name, quantity = quantity, category = category) else it })
+                    },
+                    onQuantityChange = { item, quantity ->
+                        persist(items.map { if (it.id == item.id) it.copy(quantity = quantity.coerceAtLeast(1)) else it })
+                    },
+                    onDelete = { item ->
+                        val deletedIndex = items.indexOfFirst { it.id == item.id }
+                        persist(items.filterNot { it.id == item.id })
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(
+                                message = "${item.name} deleted",
+                                actionLabel = "Undo",
+                                withDismissAction = true,
+                                duration = SnackbarDuration.Long
+                            )
+                            if (result == SnackbarResult.ActionPerformed && items.none { it.id == item.id }) {
+                                val restored = items.toMutableList()
+                                restored.add(deletedIndex.coerceIn(0, restored.size), item)
+                                persist(restored)
+                            }
+                        }
+                    },
                     onHome = { page = Page.HOME }, onSettings = { page = Page.SETTINGS }
                 )
                 Page.SETTINGS -> SettingsScreen(
@@ -335,8 +362,15 @@ private fun SmallRoundButton(text: String, onClick: () -> Unit) {
 
 @Composable
 private fun ListScreen(
-    items: List<GroceryItem>, showChecked: Boolean, onAdd: () -> Unit, onToggle: (GroceryItem) -> Unit,
-    onHome: () -> Unit, onSettings: () -> Unit
+    items: List<GroceryItem>,
+    showChecked: Boolean,
+    onAdd: () -> Unit,
+    onToggle: (GroceryItem) -> Unit,
+    onEdit: (GroceryItem, String, Int, String) -> Unit,
+    onDelete: (GroceryItem) -> Unit,
+    onQuantityChange: (GroceryItem, Int) -> Unit,
+    onHome: () -> Unit,
+    onSettings: () -> Unit
 ) {
     val toBuy = items.filter { !it.checked }
     val checked = items.filter { it.checked }
@@ -357,13 +391,17 @@ private fun ListScreen(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
             item { Eyebrow("To buy") }
             if (toBuy.isEmpty()) item { EmptyCard("Nothing left to buy") }
-            items(toBuy, key = { it.id }) { item -> GroceryRow(item, onToggle) }
+            items(toBuy, key = { it.id }) { item ->
+                GroceryRow(item, onToggle, onEdit, onDelete, onQuantityChange)
+            }
             if (showChecked) {
                 item { Eyebrow("Checked off") }
                 if (checked.isEmpty()) item { EmptyCard("Checked items will appear here") }
-                items(checked, key = { it.id }) { item -> GroceryRow(item, onToggle) }
+                items(checked, key = { it.id }) { item ->
+                    GroceryRow(item, onToggle, onEdit, onDelete, onQuantityChange)
+                }
             }
-            item { Spacer(Modifier.height(2.dp)); Body("Tap an item to check it off or bring it back.", size = 10) }
+            item { Spacer(Modifier.height(2.dp)); Body("Tap an item to check it off. Use +/− to change quantity.", size = 10) }
         }
     }
 }
@@ -375,19 +413,97 @@ private fun EmptyCard(text: String) {
 }
 
 @Composable
-private fun GroceryRow(item: GroceryItem, onToggle: (GroceryItem) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White)
-        .border(1.dp, Line, RoundedCornerShape(11.dp)).clickable { onToggle(item) }.padding(horizontal = 11.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+private fun GroceryRow(
+    item: GroceryItem,
+    onToggle: (GroceryItem) -> Unit,
+    onEdit: (GroceryItem, String, Int, String) -> Unit,
+    onDelete: (GroceryItem) -> Unit,
+    onQuantityChange: (GroceryItem, Int) -> Unit
+) {
+    var showEdit by remember(item.id) { mutableStateOf(false) }
+    var editName by remember(item.id) { mutableStateOf(item.name) }
+    var editQuantity by remember(item.id) { mutableIntStateOf(item.quantity) }
+    var editCategory by remember(item.id) { mutableStateOf(item.category) }
+
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(11.dp))
+            .clickable { onToggle(item) }
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
             .background(if (item.checked) Pine else Color.White)
             .border(1.dp, if (item.checked) Pine else Line, RoundedCornerShape(5.dp)),
             contentAlignment = Alignment.Center) {
             if (item.checked) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
         }
-        Spacer(Modifier.width(10.dp))
-        Text(item.name, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("${item.quantity} ${unitFor(item)}", color = Muted, fontSize = 9.sp)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                item.name,
+                color = if (item.checked) Muted else Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(item.category, color = Muted, fontSize = 9.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SmallRoundButton("−") { onQuantityChange(item, item.quantity - 1) }
+            Text("${item.quantity}", modifier = Modifier.width(23.dp), textAlign = TextAlign.Center,
+                color = Ink, fontSize = 10.sp)
+            SmallRoundButton("+") { onQuantityChange(item, item.quantity + 1) }
+        }
+        IconButton(onClick = { showEdit = true }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.Edit, contentDescription = "Edit ${item.name}", tint = Pine, modifier = Modifier.size(17.dp))
+        }
+        IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete ${item.name}", tint = Color(0xFFB3473D), modifier = Modifier.size(17.dp))
+        }
+    }
+
+    if (showEdit) {
+        AlertDialog(
+            onDismissRequest = { showEdit = false },
+            title = { Text("Edit item", color = Ink) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Item name") },
+                        singleLine = true
+                    )
+                    Text("Quantity", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SmallRoundButton("−") { if (editQuantity > 1) editQuantity-- }
+                        Text("$editQuantity", modifier = Modifier.width(35.dp), textAlign = TextAlign.Center)
+                        SmallRoundButton("+") { editQuantity++ }
+                    }
+                    Text("Category", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("Produce", "Pantry", "Other").forEach { choice ->
+                            FilterChip(
+                                selected = editCategory == choice,
+                                onClick = { editCategory = choice },
+                                label = { Text(choice, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (editName.isNotBlank()) {
+                        onEdit(item, editName.trim(), editQuantity, editCategory)
+                        showEdit = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEdit = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
