@@ -7,6 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,25 +31,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 
-private val Pine = Color(0xFF204F3D)
-private val PineDark = Color(0xFF183F31)
-private val Oat = Color(0xFFF8F7F1)
-private val Lime = Color(0xFFD7F28B)
-private val Sage = Color(0xFFE5EDE0)
-private val Sage2 = Color(0xFFF0F3EB)
-private val Ink = Color(0xFF26332B)
-private val Muted = Color(0xFF788078)
-private val Line = Color(0xFFE7E7DC)
+private var basketDarkMode by mutableStateOf(false)
+private val Pine: Color get() = if (basketDarkMode) Color(0xFF9BC7A8) else Color(0xFF204F3D)
+private val PineDark: Color get() = if (basketDarkMode) Color(0xFF183F31) else Color(0xFF183F31)
+private val Oat: Color get() = if (basketDarkMode) Color(0xFF151B17) else Color(0xFFF8F7F1)
+private val Lime: Color get() = if (basketDarkMode) Color(0xFFD7F28B) else Color(0xFFD7F28B)
+private val Sage: Color get() = if (basketDarkMode) Color(0xFF29372E) else Color(0xFFE5EDE0)
+private val Sage2: Color get() = if (basketDarkMode) Color(0xFF202A23) else Color(0xFFF0F3EB)
+private val Ink: Color get() = if (basketDarkMode) Color(0xFFE8EEE8) else Color(0xFF26332B)
+private val Muted: Color get() = if (basketDarkMode) Color(0xFFADB9AF) else Color(0xFF788078)
+private val Line: Color get() = if (basketDarkMode) Color(0xFF39463D) else Color(0xFFE7E7DC)
+private val CardSurface: Color get() = if (basketDarkMode) Color(0xFF202922) else Color.White
+private val InputSurface: Color get() = if (basketDarkMode) Color(0xFF202922) else Color.White
 
 data class GroceryItem(
     val id: Long,
     val name: String,
     val quantity: Int,
     val category: String,
-    val checked: Boolean
+    val checked: Boolean,
+    val unitPrice: Double = 0.0
 )
 
 private enum class Page { HOME, ADD, LIST, SETTINGS, ABOUT }
@@ -61,12 +65,18 @@ class MainActivity : ComponentActivity() {
         window.decorView.systemUiVisibility =
             android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
                     android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        basketDarkMode = getSharedPreferences("basket_store", Context.MODE_PRIVATE)
+            .getBoolean("dark_mode", false)
 
         setContent {
             MaterialTheme(
-                colorScheme = lightColorScheme(
+                colorScheme = if (basketDarkMode) darkColorScheme(
                     primary = Pine, secondary = Lime, background = Oat,
-                    surface = Color.White, onPrimary = Color.White,
+                    surface = CardSurface, onPrimary = Color(0xFF142019),
+                    onBackground = Ink, onSurface = Ink
+                ) else lightColorScheme(
+                    primary = Pine, secondary = Lime, background = Oat,
+                    surface = CardSurface, onPrimary = Color.White,
                     onBackground = Ink, onSurface = Ink
                 )
             ) {
@@ -84,6 +94,8 @@ private fun BasketApp(context: Context) {
     var previousPage by remember { mutableStateOf(Page.SETTINGS) }
     var reminders by remember { mutableStateOf(prefs.getBoolean("reminders", false)) }
     var showChecked by remember { mutableStateOf(prefs.getBoolean("show_checked", true)) }
+    var darkMode by remember { mutableStateOf(prefs.getBoolean("dark_mode", false)) }
+    var shoppingBudget by remember { mutableStateOf(prefs.getString("shopping_budget", "") ?: "") }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -95,6 +107,7 @@ private fun BasketApp(context: Context) {
                     put("id", item.id); put("name", item.name)
                     put("quantity", item.quantity); put("category", item.category)
                     put("checked", item.checked)
+                    put("unitPrice", item.unitPrice)
                 })
             }
         }.toString()).apply()
@@ -119,8 +132,8 @@ private fun BasketApp(context: Context) {
                 )
                 Page.ADD -> AddScreen(
                     onBack = { page = Page.LIST },
-                    onSave = { name, qty, category ->
-                        persist(items + GroceryItem(System.currentTimeMillis(), name.trim(), qty, category, false))
+                    onSave = { name, qty, category, unitPrice ->
+                        persist(items + GroceryItem(System.currentTimeMillis(), name.trim(), qty, category, false, unitPrice))
                         page = Page.LIST
                     }
                 )
@@ -128,8 +141,8 @@ private fun BasketApp(context: Context) {
                     items = items, showChecked = showChecked,
                     onAdd = { page = Page.ADD },
                     onToggle = { item -> persist(items.map { if (it.id == item.id) it.copy(checked = !it.checked) else it }) },
-                    onEdit = { item, name, quantity, category ->
-                        persist(items.map { if (it.id == item.id) it.copy(name = name, quantity = quantity, category = category) else it })
+                    onEdit = { item, name, quantity, category, unitPrice ->
+                        persist(items.map { if (it.id == item.id) it.copy(name = name, quantity = quantity, category = category, unitPrice = unitPrice) else it })
                     },
                     onQuantityChange = { item, quantity ->
                         persist(items.map { if (it.id == item.id) it.copy(quantity = quantity.coerceAtLeast(1)) else it })
@@ -152,12 +165,21 @@ private fun BasketApp(context: Context) {
                             }
                         }
                     },
+                    shoppingBudget = shoppingBudget,
                     onHome = { page = Page.HOME }, onSettings = { page = Page.SETTINGS }
                 )
                 Page.SETTINGS -> SettingsScreen(
                     reminders = reminders, showChecked = showChecked,
                     onReminders = { reminders = it; prefs.edit().putBoolean("reminders", it).apply() },
                     onShowChecked = { showChecked = it; prefs.edit().putBoolean("show_checked", it).apply() },
+                    darkMode = darkMode,
+                    onDarkMode = { enabled ->
+                        darkMode = enabled
+                        basketDarkMode = enabled
+                        prefs.edit().putBoolean("dark_mode", enabled).apply()
+                    },
+                    shoppingBudget = shoppingBudget,
+                    onBudgetChange = { shoppingBudget = it; prefs.edit().putString("shopping_budget", it).apply() },
                     onAbout = { openAbout() }
                 )
                 Page.ABOUT -> AboutScreen(onBack = { page = previousPage })
@@ -178,6 +200,7 @@ private fun loadItems(prefs: android.content.SharedPreferences): List<GroceryIte
             seed.forEach { item -> put(JSONObject().apply {
                 put("id", item.id); put("name", item.name); put("quantity", item.quantity)
                 put("category", item.category); put("checked", item.checked)
+                put("unitPrice", item.unitPrice)
             }) }
         }.toString()).apply()
     }
@@ -186,7 +209,7 @@ private fun loadItems(prefs: android.content.SharedPreferences): List<GroceryIte
         (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             GroceryItem(o.getLong("id"), o.getString("name"), o.getInt("quantity"),
-                o.optString("category", "Other"), o.optBoolean("checked", false))
+                o.optString("category", "Other"), o.optBoolean("checked", false), o.optDouble("unitPrice", 0.0))
         }
     } catch (_: Exception) { emptyList() }
 }
@@ -276,7 +299,7 @@ private fun HomeScreen(items: List<GroceryItem>, onAdd: () -> Unit, onList: () -
         Spacer(Modifier.height(12.dp))
         SoftButton("+ Add item", onClick = onAdd)
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color.White)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(CardSurface)
             .border(1.dp, Line, RoundedCornerShape(13.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(32.dp).clip(CircleShape).background(Sage), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.FormatListBulleted, null, tint = Pine, modifier = Modifier.size(17.dp))
@@ -298,10 +321,11 @@ private fun EyebrowLight(text: String) {
 private fun BodyLight(text: String) { Text(text, color = Color.White.copy(alpha = .85f), fontSize = 10.sp) }
 
 @Composable
-private fun AddScreen(onBack: () -> Unit, onSave: (String, Int, String) -> Unit) {
+private fun AddScreen(onBack: () -> Unit, onSave: (String, Int, String, Double) -> Unit) {
     var name by remember { mutableStateOf("") }
     var qty by remember { mutableIntStateOf(1) }
     var category by remember { mutableStateOf("Produce") }
+    var priceText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
     ScreenColumn {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onBack() }) {
@@ -314,13 +338,13 @@ private fun AddScreen(onBack: () -> Unit, onSave: (String, Int, String) -> Unit)
         Heading("Add item", 31)
         Body("What do you need on your next shop?")
         Spacer(Modifier.height(18.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color.White)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(CardSurface)
             .border(1.dp, Line, RoundedCornerShape(15.dp)).padding(13.dp)) {
             Text("Item name", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(7.dp))
             BasicTextField(value = name, onValueChange = { name = it; error = false },
                 singleLine = true, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .background(Oat).padding(12.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Ink, fontSize = 12.sp),
+                    .background(InputSurface).padding(12.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Ink, fontSize = 12.sp),
                 decorationBox = { inner -> Box { if (name.isEmpty()) Text("e.g. Cherry tomatoes", color = Color(0xFF9A9D94), fontSize = 12.sp); inner() } })
             if (error) Text("Enter an item name before saving.", color = Color(0xFFB3473D), fontSize = 10.sp)
             Spacer(Modifier.height(14.dp))
@@ -333,6 +357,17 @@ private fun AddScreen(onBack: () -> Unit, onSave: (String, Int, String) -> Unit)
                 Text("$qty", modifier = Modifier.width(34.dp), textAlign = TextAlign.Center, color = Ink, fontSize = 13.sp)
                 SmallRoundButton("+") { qty++ }
             }
+            Spacer(Modifier.height(12.dp))
+            Text("Price per unit (₹)", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = priceText,
+                onValueChange = { value -> if (value.matches(Regex("^\\d{0,7}(\\.\\d{0,2})?$"))) priceText = value },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("e.g. 45.00 (optional)", fontSize = 11.sp) },
+                leadingIcon = { Text("₹", color = Muted) },
+                shape = RoundedCornerShape(9.dp)
+            )
             Spacer(Modifier.height(12.dp))
             Text("Category", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(7.dp))
@@ -348,7 +383,7 @@ private fun AddScreen(onBack: () -> Unit, onSave: (String, Int, String) -> Unit)
         }
         Spacer(Modifier.height(10.dp))
         PrimaryButton("Save item") {
-            if (name.isBlank()) error = true else onSave(name, qty, category)
+            if (name.isBlank()) error = true else onSave(name, qty, category, priceText.toDoubleOrNull() ?: 0.0)
         }
         Spacer(Modifier.height(9.dp))
         Body("Enter an item name before saving.", size = 10)
@@ -369,10 +404,11 @@ private fun ListScreen(
     showChecked: Boolean,
     onAdd: () -> Unit,
     onToggle: (GroceryItem) -> Unit,
-    onEdit: (GroceryItem, String, Int, String) -> Unit,
+    onEdit: (GroceryItem, String, Int, String, Double) -> Unit,
     onDelete: (GroceryItem) -> Unit,
     onQuantityChange: (GroceryItem, Int) -> Unit,
     onClearCompleted: () -> Unit,
+    shoppingBudget: String,
     onHome: () -> Unit,
     onSettings: () -> Unit
 ) {
@@ -472,7 +508,31 @@ private fun ListScreen(
                 }
             }
         }
-        Spacer(Modifier.height(5.dp))
+        val estimatedTotal = items.filter { !it.checked }.sumOf { it.quantity * it.unitPrice }
+        val budgetValue = shoppingBudget.toDoubleOrNull() ?: 0.0
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Sage).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Estimated remaining cost", color = Pine, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Text("₹${String.format(java.util.Locale("en", "IN"), "%.2f", estimatedTotal)}", color = Ink, fontSize = 22.sp, fontFamily = FontFamily.Serif)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Budget", color = Muted, fontSize = 9.sp)
+                    Text(if (budgetValue > 0) "₹${String.format(java.util.Locale("en", "IN"), "%.2f", budgetValue)}" else "Not set", color = Pine, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (budgetValue > 0) {
+                Spacer(Modifier.height(7.dp))
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(CardSurface)) {
+                    Box(Modifier.fillMaxWidth((estimatedTotal / budgetValue).coerceIn(0.0, 1.0).toFloat()).fillMaxHeight().clip(CircleShape).background(if (estimatedTotal > budgetValue) Color(0xFFB3473D) else Pine))
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(if (estimatedTotal > budgetValue) "Over budget by ₹${String.format(java.util.Locale("en", "IN"), "%.2f", estimatedTotal - budgetValue)}" else "₹${String.format(java.util.Locale("en", "IN"), "%.2f", budgetValue - estimatedTotal)} remaining", color = if (estimatedTotal > budgetValue) Color(0xFFB3473D) else Pine, fontSize = 9.sp)
+            } else {
+                Text("Set a budget in Settings to track your spending.", color = Muted, fontSize = 9.sp)
+            }
+        }
+        Spacer(Modifier.height(7.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
             item { Eyebrow("To buy") }
             if (toBuy.isEmpty()) {
@@ -516,7 +576,7 @@ private fun ListScreen(
 
 @Composable
 private fun EmptyCard(text: String) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White)
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardSurface)
         .border(1.dp, Line, RoundedCornerShape(12.dp)).padding(15.dp)) { Body(text) }
 }
 
@@ -524,7 +584,7 @@ private fun EmptyCard(text: String) {
 private fun GroceryRow(
     item: GroceryItem,
     onToggle: (GroceryItem) -> Unit,
-    onEdit: (GroceryItem, String, Int, String) -> Unit,
+    onEdit: (GroceryItem, String, Int, String, Double) -> Unit,
     onDelete: (GroceryItem) -> Unit,
     onQuantityChange: (GroceryItem, Int) -> Unit
 ) {
@@ -532,16 +592,17 @@ private fun GroceryRow(
     var editName by remember(item.id) { mutableStateOf(item.name) }
     var editQuantity by remember(item.id) { mutableIntStateOf(item.quantity) }
     var editCategory by remember(item.id) { mutableStateOf(item.category) }
+    var editPrice by remember(item.id) { mutableStateOf(if (item.unitPrice > 0) item.unitPrice.toString() else "") }
 
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Color.White)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(CardSurface)
             .border(1.dp, Line, RoundedCornerShape(11.dp))
             .clickable { onToggle(item) }
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
-            .background(if (item.checked) Pine else Color.White)
+            .background(if (item.checked) Pine else CardSurface)
             .border(1.dp, if (item.checked) Pine else Line, RoundedCornerShape(5.dp)),
             contentAlignment = Alignment.Center) {
             if (item.checked) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
@@ -555,6 +616,7 @@ private fun GroceryRow(
                 fontWeight = FontWeight.SemiBold
             )
             Text(item.category, color = Muted, fontSize = 9.sp)
+            if (item.unitPrice > 0) Text("₹${String.format(java.util.Locale("en", "IN"), "%.2f", item.unitPrice)} each · ₹${String.format(java.util.Locale("en", "IN"), "%.2f", item.unitPrice * item.quantity)} total", color = Pine, fontSize = 8.sp)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SmallRoundButton("−") { onQuantityChange(item, item.quantity - 1) }
@@ -588,6 +650,12 @@ private fun GroceryRow(
                         Text("$editQuantity", modifier = Modifier.width(35.dp), textAlign = TextAlign.Center)
                         SmallRoundButton("+") { editQuantity++ }
                     }
+                    Text("Price per unit (₹)", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = editPrice,
+                        onValueChange = { value -> if (value.matches(Regex("^\\d{0,7}(\\.\\d{0,2})?$"))) editPrice = value },
+                        label = { Text("Optional") }, singleLine = true
+                    )
                     Text("Category", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         listOf("Produce", "Pantry", "Other").forEach { choice ->
@@ -603,7 +671,7 @@ private fun GroceryRow(
             confirmButton = {
                 TextButton(onClick = {
                     if (editName.isNotBlank()) {
-                        onEdit(item, editName.trim(), editQuantity, editCategory)
+                        onEdit(item, editName.trim(), editQuantity, editCategory, editPrice.toDoubleOrNull() ?: 0.0)
                         showEdit = false
                     }
                 }) { Text("Save") }
@@ -627,8 +695,12 @@ private fun unitFor(item: GroceryItem): String = when {
 @Composable
 private fun SettingsScreen(
     reminders: Boolean, showChecked: Boolean, onReminders: (Boolean) -> Unit,
-    onShowChecked: (Boolean) -> Unit, onAbout: () -> Unit
+    onShowChecked: (Boolean) -> Unit,
+    darkMode: Boolean, onDarkMode: (Boolean) -> Unit,
+    shoppingBudget: String, onBudgetChange: (String) -> Unit,
+    onAbout: () -> Unit
 ) {
+    var budgetText by remember { mutableStateOf(shoppingBudget) }
     ScreenColumn {
         Eyebrow("Basket / Preferences")
         Spacer(Modifier.height(5.dp))
@@ -637,16 +709,45 @@ private fun SettingsScreen(
         Spacer(Modifier.height(20.dp))
         Eyebrow("Preferences")
         Spacer(Modifier.height(9.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardSurface)
             .border(1.dp, Line, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp)) {
             PreferenceRow(Icons.Default.Notifications, "Shop reminders", "Get a nudge before shopping.", reminders, onReminders)
             HorizontalDivider(color = Line)
             PreferenceRow(Icons.Default.CheckCircle, "Show checked items", "Keep completed items visible.", showChecked, onShowChecked)
+            HorizontalDivider(color = Line)
+            PreferenceRow(Icons.Default.DarkMode, "Dark mode", "Use a darker look in low light.", darkMode, onDarkMode)
+        }
+        Spacer(Modifier.height(18.dp))
+        Eyebrow("Shopping budget")
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardSurface)
+            .border(1.dp, Line, RoundedCornerShape(14.dp)).padding(13.dp)) {
+            Text("Set your spending limit", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Body("Basket compares this amount with the estimated cost of items still to buy.", size = 9)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = budgetText,
+                onValueChange = { value -> if (value.matches(Regex("^\\d{0,8}(\\.\\d{0,2})?$"))) budgetText = value },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("e.g. 2500", fontSize = 11.sp) },
+                leadingIcon = { Text("₹", color = Muted) },
+                shape = RoundedCornerShape(9.dp)
+            )
+            Spacer(Modifier.height(7.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton("Save budget", modifier = Modifier.weight(1f)) {
+                    onBudgetChange(budgetText.trim())
+                }
+                SoftButton("Clear", modifier = Modifier.weight(1f)) {
+                    budgetText = ""
+                    onBudgetChange("")
+                }
+            }
         }
         Spacer(Modifier.height(18.dp))
         Eyebrow("App")
         Spacer(Modifier.height(9.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(Color.White)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(CardSurface)
             .border(1.dp, Line, RoundedCornerShape(13.dp)).clickable { onAbout() }.padding(13.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Info, null, tint = Pine, modifier = Modifier.size(20.dp))
@@ -703,18 +804,18 @@ private fun AboutScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(17.dp))
         Eyebrow("App details")
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CardSurface)
             .border(1.dp, Line, RoundedCornerShape(10.dp)).padding(13.dp),
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Version", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("1.0.0", color = Muted, fontSize = 10.sp)
+            Text("1.1.0", color = Muted, fontSize = 10.sp)
         }
     }
 }
 
 @Composable
 private fun BottomNavigation(current: Page, onSelect: (Page) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Color.White).border(width = 1.dp, color = Line)
+    Row(Modifier.fillMaxWidth().background(CardSurface).border(width = 1.dp, color = Line)
         .navigationBarsPadding().height(58.dp), horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically) {
         NavItem("Home", Icons.Default.Home, current == Page.HOME) { onSelect(Page.HOME) }
