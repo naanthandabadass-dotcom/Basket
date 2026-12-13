@@ -132,6 +132,7 @@ private fun BasketApp(context: Context) {
                     onQuantityChange = { item, quantity ->
                         persist(items.map { if (it.id == item.id) it.copy(quantity = quantity.coerceAtLeast(1)) else it })
                     },
+                    onClearCompleted = { persist(items.filterNot { it.checked }) },
                     onDelete = { item ->
                         val deletedIndex = items.indexOfFirst { it.id == item.id }
                         persist(items.filterNot { it.id == item.id })
@@ -369,40 +370,145 @@ private fun ListScreen(
     onEdit: (GroceryItem, String, Int, String) -> Unit,
     onDelete: (GroceryItem) -> Unit,
     onQuantityChange: (GroceryItem, Int) -> Unit,
+    onClearCompleted: () -> Unit,
     onHome: () -> Unit,
     onSettings: () -> Unit
 ) {
-    val toBuy = items.filter { !it.checked }
-    val checked = items.filter { it.checked }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var sortMode by remember { mutableStateOf("Name A–Z") }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    val toBuyCount = items.count { !it.checked }
+    val checkedCount = items.count { it.checked }
+    val categories = listOf("All", "Produce", "Pantry", "Other")
+    val matchingItems = items.filter { item ->
+        val matchesSearch = item.name.contains(searchQuery.trim(), ignoreCase = true)
+        val matchesCategory = selectedCategory == "All" || item.category.equals(selectedCategory, ignoreCase = true)
+        matchesSearch && matchesCategory
+    }
+    fun sorted(list: List<GroceryItem>): List<GroceryItem> = when (sortMode) {
+        "Name Z–A" -> list.sortedByDescending { it.name.lowercase() }
+        "Quantity ↑" -> list.sortedBy { it.quantity }
+        "Quantity ↓" -> list.sortedByDescending { it.quantity }
+        else -> list.sortedBy { it.name.lowercase() }
+    }
+    val toBuy = sorted(matchingItems.filter { !it.checked })
+    val checked = sorted(matchingItems.filter { it.checked })
+
     ScreenColumn {
         Eyebrow("Basket / List")
         Spacer(Modifier.height(5.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Heading("Grocery list", 30)
-                Body("${toBuy.size} to buy · ${checked.size} checked off")
+                Body("$toBuyCount to buy · $checkedCount checked off")
             }
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Sage).clickable { onAdd() },
                 contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Add, null, tint = Pine)
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text("Search grocery items…", fontSize = 12.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = Muted) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(12.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            categories.forEach { category ->
+                FilterChip(
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
+                    label = { Text(category, fontSize = 10.sp) }
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Sort by", color = Muted, fontSize = 10.sp)
+            Spacer(Modifier.width(7.dp))
+            Box {
+                TextButton(onClick = { sortMenuExpanded = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text(sortMode, color = Pine, fontSize = 11.sp)
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose sort order", tint = Pine)
+                }
+                DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
+                    listOf("Name A–Z", "Name Z–A", "Quantity ↑", "Quantity ↓").forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option) },
+                            onClick = { sortMode = option; sortMenuExpanded = false }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (checkedCount > 0) {
+                TextButton(
+                    onClick = { showClearDialog = true },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = Color(0xFFB3473D), modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Clear done", color = Color(0xFFB3473D), fontSize = 10.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
             item { Eyebrow("To buy") }
-            if (toBuy.isEmpty()) item { EmptyCard("Nothing left to buy") }
+            if (toBuy.isEmpty()) {
+                item {
+                    EmptyCard(if (searchQuery.isNotBlank() || selectedCategory != "All") "No items match your search or filter" else "Nothing left to buy")
+                }
+            }
             items(toBuy, key = { it.id }) { item ->
                 GroceryRow(item, onToggle, onEdit, onDelete, onQuantityChange)
             }
             if (showChecked) {
                 item { Eyebrow("Checked off") }
-                if (checked.isEmpty()) item { EmptyCard("Checked items will appear here") }
+                if (checked.isEmpty()) item {
+                    EmptyCard(if (searchQuery.isNotBlank() || selectedCategory != "All") "No completed items match" else "Checked items will appear here")
+                }
                 items(checked, key = { it.id }) { item ->
                     GroceryRow(item, onToggle, onEdit, onDelete, onQuantityChange)
                 }
             }
-            item { Spacer(Modifier.height(2.dp)); Body("Tap an item to check it off. Use +/− to change quantity.", size = 10) }
+            item { Spacer(Modifier.height(2.dp)); Body("Search, filter, or sort your list. Tap an item to check it off.", size = 10) }
         }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("Clear completed items?") },
+            text = { Text("This will remove all $checkedCount checked items from your grocery list. This action cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onClearCompleted()
+                    showClearDialog = false
+                }) { Text("Clear items", color = Color(0xFFB3473D)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
