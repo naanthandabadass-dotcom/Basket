@@ -2,6 +2,7 @@ package com.example.basket
 
 import android.os.Bundle
 import android.content.Context
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -54,7 +55,46 @@ data class GroceryItem(
     val unitPrice: Double = 0.0
 )
 
-private enum class Page { HOME, ADD, LIST, SETTINGS, ABOUT }
+private enum class Page { HOME, ADD, LIST, SETTINGS, ABOUT, HISTORY, TEMPLATES }
+
+private data class BasketRecord(val id: Long, val title: String, val savedAt: Long, val items: List<GroceryItem>)
+
+private fun itemsToJson(items: List<GroceryItem>): JSONArray = JSONArray().apply {
+    items.forEach { item -> put(JSONObject().apply {
+        put("id", item.id); put("name", item.name); put("quantity", item.quantity)
+        put("category", item.category); put("checked", item.checked); put("unitPrice", item.unitPrice)
+    }) }
+}
+
+private fun itemsFromJson(array: JSONArray): List<GroceryItem> =
+    (0 until array.length()).mapNotNull { index ->
+        runCatching {
+            val obj = array.getJSONObject(index)
+            GroceryItem(obj.optLong("id", System.currentTimeMillis() + index), obj.optString("name", "Item"),
+                obj.optInt("quantity", 1).coerceAtLeast(1), obj.optString("category", "Other"),
+                obj.optBoolean("checked", false), obj.optDouble("unitPrice", 0.0))
+        }.getOrNull()
+    }
+
+private fun loadRecords(prefs: android.content.SharedPreferences, key: String): List<BasketRecord> =
+    runCatching {
+        val array = JSONArray(prefs.getString(key, "[]") ?: "[]")
+        (0 until array.length()).mapNotNull { index ->
+            val obj = array.getJSONObject(index)
+            BasketRecord(obj.optLong("id"), obj.optString("title"), obj.optLong("savedAt"),
+                itemsFromJson(obj.optJSONArray("items") ?: JSONArray()))
+        }
+    }.getOrDefault(emptyList())
+
+private fun saveRecords(prefs: android.content.SharedPreferences, key: String, records: List<BasketRecord>) {
+    val json = JSONArray().apply {
+        records.forEach { record -> put(JSONObject().apply {
+            put("id", record.id); put("title", record.title); put("savedAt", record.savedAt)
+            put("items", itemsToJson(record.items))
+        }) }
+    }
+    prefs.edit().putString(key, json.toString()).apply()
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +136,8 @@ private fun BasketApp(context: Context) {
     var showChecked by remember { mutableStateOf(prefs.getBoolean("show_checked", true)) }
     var darkMode by remember { mutableStateOf(prefs.getBoolean("dark_mode", false)) }
     var shoppingBudget by remember { mutableStateOf(prefs.getString("shopping_budget", "") ?: "") }
+    var history by remember { mutableStateOf(loadRecords(prefs, "shopping_history")) }
+    var templates by remember { mutableStateOf(loadRecords(prefs, "shopping_templates")) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -114,6 +156,40 @@ private fun BasketApp(context: Context) {
     }
 
     fun openAbout() { previousPage = page; page = Page.ABOUT }
+    fun saveHistory() {
+        if (items.isEmpty()) return
+        val record = BasketRecord(System.currentTimeMillis(), "Shopping on ${java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())}", System.currentTimeMillis(), items.toList())
+        history = listOf(record) + history
+        saveRecords(prefs, "shopping_history", history)
+    }
+    fun saveTemplate(name: String) {
+        if (name.isBlank() || items.isEmpty()) return
+        val record = BasketRecord(System.currentTimeMillis(), name.trim(), System.currentTimeMillis(), items.map { it.copy(id = System.nanoTime() + it.id) })
+        templates = listOf(record) + templates
+        saveRecords(prefs, "shopping_templates", templates)
+    }
+    fun applyTemplate(record: BasketRecord) {
+        val existingNames = items.map { it.name.lowercase() }.toSet()
+        val additions = record.items.filter { it.name.lowercase() !in existingNames }.map {
+            it.copy(id = System.currentTimeMillis() + it.id, checked = false)
+        }
+        persist(items + additions)
+    }
+    fun shareList() {
+        val body = buildString {
+            append("Basket grocery list\n\n")
+            if (items.isEmpty()) append("No items yet.") else items.forEach { item ->
+                append(if (item.checked) "✓ " else "□ ")
+                append("${item.name} × ${item.quantity}")
+                if (item.unitPrice > 0) append(" — ₹${String.format(java.util.Locale("en", "IN"), "%.2f", item.unitPrice * item.quantity)}")
+                append("\n")
+            }
+            val total = items.filter { !it.checked }.sumOf { it.quantity * it.unitPrice }
+            append("\nEstimated remaining cost: ₹${String.format(java.util.Locale("en", "IN"), "%.2f", total)}")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, body) }
+        context.startActivity(Intent.createChooser(intent, "Share Basket list"))
+    }
 
     Scaffold(
         containerColor = Oat,
@@ -166,7 +242,9 @@ private fun BasketApp(context: Context) {
                         }
                     },
                     shoppingBudget = shoppingBudget,
-                    onHome = { page = Page.HOME }, onSettings = { page = Page.SETTINGS }
+                    onHome = { page = Page.HOME }, onSettings = { page = Page.SETTINGS },
+                    onHistory = { page = Page.HISTORY }, onTemplates = { page = Page.TEMPLATES },
+                    onSaveHistory = { saveHistory() }, onShare = { shareList() }
                 )
                 Page.SETTINGS -> SettingsScreen(
                     reminders = reminders, showChecked = showChecked,
@@ -183,6 +261,12 @@ private fun BasketApp(context: Context) {
                     onAbout = { openAbout() }
                 )
                 Page.ABOUT -> AboutScreen(onBack = { page = previousPage })
+                Page.HISTORY -> HistoryScreen(records = history, onBack = { page = Page.LIST }, onDelete = { record ->
+                    history = history.filterNot { it.id == record.id }; saveRecords(prefs, "shopping_history", history)
+                })
+                Page.TEMPLATES -> TemplatesScreen(records = templates, onBack = { page = Page.LIST },
+                    onSave = { name -> saveTemplate(name) }, onApply = { record -> applyTemplate(record) },
+                    onDelete = { record -> templates = templates.filterNot { it.id == record.id }; saveRecords(prefs, "shopping_templates", templates) })
             }
         }
     }
@@ -410,7 +494,11 @@ private fun ListScreen(
     onClearCompleted: () -> Unit,
     shoppingBudget: String,
     onHome: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onHistory: () -> Unit,
+    onTemplates: () -> Unit,
+    onSaveHistory: () -> Unit,
+    onShare: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -448,7 +536,20 @@ private fun ListScreen(
                 Icon(Icons.Default.Add, null, tint = Pine)
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onSaveHistory, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                Icon(Icons.Default.Save, null, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(3.dp)); Text("Save shop", fontSize = 9.sp)
+            }
+            OutlinedButton(onClick = onHistory, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                Icon(Icons.Default.History, null, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(3.dp)); Text("History", fontSize = 9.sp)
+            }
+            OutlinedButton(onClick = onTemplates, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                Icon(Icons.Default.Bookmarks, null, modifier = Modifier.size(14.dp)); Spacer(Modifier.width(3.dp)); Text("Templates", fontSize = 9.sp)
+            }
+            IconButton(onClick = onShare, modifier = Modifier.size(38.dp)) { Icon(Icons.Default.Share, "Share list", tint = Pine) }
+        }
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -808,9 +909,96 @@ private fun AboutScreen(onBack: () -> Unit) {
             .border(1.dp, Line, RoundedCornerShape(10.dp)).padding(13.dp),
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Version", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("1.1.0", color = Muted, fontSize = 10.sp)
+            Text("2.0.0", color = Muted, fontSize = 10.sp)
         }
     }
+}
+
+@Composable
+private fun HistoryScreen(records: List<BasketRecord>, onBack: () -> Unit, onDelete: (BasketRecord) -> Unit) {
+    ScreenColumn {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onBack() }) {
+            Icon(Icons.Default.ArrowBack, null, tint = Pine, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(7.dp)); Text("Grocery list", color = Pine, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(14.dp)); Eyebrow("Basket / Past shops"); Heading("Shopping history", 29)
+        Body("Saved snapshots of your shopping lists, including quantities and prices.")
+        Spacer(Modifier.height(12.dp))
+        if (records.isEmpty()) EmptyCard("No shopping sessions saved yet. Open your grocery list and tap Save shop.")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+            items(records, key = { it.id }) { record ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(CardSurface).border(1.dp, Line, RoundedCornerShape(13.dp)).padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(record.title, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Body(java.text.SimpleDateFormat("dd MMM yyyy · hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(record.savedAt)), size = 9)
+                        }
+                        IconButton(onClick = { onDelete(record) }) { Icon(Icons.Default.DeleteOutline, "Delete history", tint = Color(0xFFB3473D)) }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    record.items.forEach { item ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Body("${if (item.checked) "✓" else "□"} ${item.name} × ${item.quantity}", color = Ink, size = 10)
+                            if (item.unitPrice > 0) Body("₹${String.format(java.util.Locale("en", "IN"), "%.2f", item.quantity * item.unitPrice)}", color = Pine, size = 10)
+                        }
+                    }
+                    val total = record.items.sumOf { it.quantity * it.unitPrice }
+                    Spacer(Modifier.height(6.dp)); Text("Recorded item value: ₹${String.format(java.util.Locale("en", "IN"), "%.2f", total)}", color = Pine, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplatesScreen(
+    records: List<BasketRecord>, onBack: () -> Unit, onSave: (String) -> Unit,
+    onApply: (BasketRecord) -> Unit, onDelete: (BasketRecord) -> Unit
+) {
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var templateName by remember { mutableStateOf("") }
+    var pendingTemplate by remember { mutableStateOf<BasketRecord?>(null) }
+    ScreenColumn {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onBack() }) {
+            Icon(Icons.Default.ArrowBack, null, tint = Pine, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(7.dp)); Text("Grocery list", color = Pine, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(14.dp)); Eyebrow("Basket / Reusable lists"); Heading("List templates", 29)
+        Body("Save regular grocery lists and reuse them whenever you need.")
+        Spacer(Modifier.height(12.dp))
+        PrimaryButton("Save current list as template") { showSaveDialog = true }
+        Spacer(Modifier.height(12.dp))
+        if (records.isEmpty()) EmptyCard("No templates yet. Save your current grocery list to create your first template.")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+            items(records, key = { it.id }) { record ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(CardSurface).border(1.dp, Line, RoundedCornerShape(13.dp)).padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(record.title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Body("${record.items.size} saved items", size = 9)
+                        }
+                        IconButton(onClick = { onDelete(record) }) { Icon(Icons.Default.DeleteOutline, "Delete template", tint = Color(0xFFB3473D)) }
+                    }
+                    record.items.take(5).forEach { Body("• ${it.name} × ${it.quantity}", color = Muted, size = 10) }
+                    if (record.items.size > 5) Body("and ${record.items.size - 5} more…", size = 9)
+                    Spacer(Modifier.height(8.dp))
+                    SoftButton("Add missing items to current list") { pendingTemplate = record }
+                }
+            }
+        }
+    }
+    if (showSaveDialog) AlertDialog(
+        onDismissRequest = { showSaveDialog = false },
+        title = { Text("Save list template") },
+        text = { OutlinedTextField(value = templateName, onValueChange = { templateName = it }, label = { Text("Template name") }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { if (templateName.isNotBlank()) { onSave(templateName); templateName = ""; showSaveDialog = false } }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") } }
+    )
+    pendingTemplate?.let { record -> AlertDialog(
+        onDismissRequest = { pendingTemplate = null },
+        title = { Text("Use ${record.title}?") },
+        text = { Text("Only items not already in your current list will be added. Your existing items will stay unchanged.") },
+        confirmButton = { TextButton(onClick = { onApply(record); pendingTemplate = null }) { Text("Add items") } },
+        dismissButton = { TextButton(onClick = { pendingTemplate = null }) { Text("Cancel") } }
+    ) }
 }
 
 @Composable
