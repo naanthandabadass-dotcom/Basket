@@ -10,6 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -283,7 +284,8 @@ private fun BasketApp(context: Context) {
         Box(Modifier.fillMaxSize().padding(padding).background(Oat)) {
             when (page) {
                 Page.HOME -> HomeScreen(
-                    items = items, onAdd = { page = Page.ADD },
+                    items = items, shoppingBudget = shoppingBudget,
+                    onAdd = { page = Page.ADD },
                     onList = { page = Page.LIST }, onSettings = { page = Page.SETTINGS }
                 )
                 Page.ADD -> AddScreen(
@@ -429,51 +431,172 @@ private fun SoftButton(text: String, modifier: Modifier = Modifier, onClick: () 
 }
 
 @Composable
-private fun HomeScreen(items: List<GroceryItem>, onAdd: () -> Unit, onList: () -> Unit, onSettings: () -> Unit) {
+private fun HomeScreen(
+    items: List<GroceryItem>,
+    shoppingBudget: String,
+    onAdd: () -> Unit,
+    onList: () -> Unit,
+    onSettings: () -> Unit
+) {
     val checked = items.count { it.checked }
-    val next = items.firstOrNull { !it.checked }
-    ScreenColumn {
-        Eyebrow("Basket / Home")
-        Spacer(Modifier.height(7.dp))
-        Heading("Shop a little\nsmarter.", 32)
-        Body("One simple list for your next grocery run.")
-        Spacer(Modifier.height(18.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pine).padding(16.dp)) {
-            EyebrowLight("Next shop")
-            Spacer(Modifier.height(5.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$checked of ${items.size}", color = Color.White, fontSize = 30.sp, fontFamily = FontFamily.Serif)
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.Default.ShoppingBag, null, tint = Lime, modifier = Modifier.size(48.dp))
-            }
-            BodyLight("items checked off")
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFF6F8C7A))) {
-                Box(Modifier.fillMaxWidth(if (items.isEmpty()) 0f else checked.toFloat()/items.size).fillMaxHeight()
-                    .clip(CircleShape).background(Lime))
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Lime)
-                .clickable { onList() }.padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center) {
-                Icon(Icons.Default.ArrowForward, null, tint = Pine, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(7.dp))
-                Text("View grocery list", color = Pine, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        SoftButton("+ Add item", onClick = onAdd)
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(CardSurface)
-            .border(1.dp, Line, RoundedCornerShape(13.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(32.dp).clip(CircleShape).background(Sage), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.FormatListBulleted, null, tint = Pine, modifier = Modifier.size(17.dp))
-            }
-            Spacer(Modifier.width(10.dp))
+    val remaining = items.count { !it.checked }
+    val progress = if (items.isEmpty()) 0f else checked.toFloat() / items.size.toFloat()
+    val nextItems = items.filterNot { it.checked }.take(3)
+    val estimatedCost = items.filterNot { it.checked }.sumOf { it.quantity * it.unitPrice }
+    val budgetValue = shoppingBudget.toDoubleOrNull() ?: 0.0
+    val currency = java.util.Locale("en", "IN")
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 14.dp, bottom = 18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
-                Text("Next on your list", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Body(if (next == null) "Everything is checked off" else "${next.name} · ${next.quantity} ${unitFor(next)}", size = 10)
+                Eyebrow("Basket / Your space")
+                Spacer(Modifier.height(5.dp))
+                Heading("Good to see you.", 29)
+            }
+            IconButton(
+                onClick = onSettings,
+                modifier = Modifier.size(42.dp).clip(CircleShape).background(Sage)
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = "Open settings", tint = Pine)
             }
         }
+        Body("A calmer way to plan your next grocery run.", size = 11)
+
+        Spacer(Modifier.height(18.dp))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                .background(Pine).padding(17.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    EyebrowLight("Your shopping progress")
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        "$checked of ${items.size}",
+                        color = Color.White,
+                        fontSize = 31.sp,
+                        fontFamily = FontFamily.Serif
+                    )
+                    BodyLight("items checked off")
+                }
+                Box(
+                    Modifier.size(53.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.ShoppingBasket, null, tint = Lime, modifier = Modifier.size(27.dp))
+                }
+            }
+            Spacer(Modifier.height(15.dp))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = .18f))) {
+                Box(
+                    Modifier.fillMaxWidth(progress).fillMaxHeight()
+                        .clip(CircleShape).background(Lime)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (items.isEmpty()) "Add your first item to get started."
+                else if (remaining == 0) "Everything on your list is checked off."
+                else "$remaining ${if (remaining == 1) "item" else "items"} left to pick up.",
+                color = Color.White.copy(alpha = .88f), fontSize = 10.sp
+            )
+            Spacer(Modifier.height(15.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Lime)
+                    .clickable { onList() }.padding(horizontal = 13.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text("Open grocery list", color = Pine, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(7.dp))
+                Icon(Icons.Default.ArrowForward, null, tint = Pine, modifier = Modifier.size(15.dp))
+            }
+        }
+
+        Spacer(Modifier.height(13.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(15.dp)).background(CardSurface)
+                    .border(1.dp, Line, RoundedCornerShape(15.dp)).padding(12.dp)
+            ) {
+                Icon(Icons.Default.Payments, null, tint = Pine, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.height(8.dp))
+                Text("₹${String.format(currency, "%.2f", estimatedCost)}", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Body("Estimated cost", size = 9)
+            }
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(15.dp)).background(CardSurface)
+                    .border(1.dp, Line, RoundedCornerShape(15.dp)).padding(12.dp)
+            ) {
+                Icon(Icons.Default.AccountBalanceWallet, null, tint = Pine, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (budgetValue > 0) "₹${String.format(currency, "%.0f", budgetValue)}" else "Not set",
+                    color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold
+                )
+                Body("Shopping budget", size = 9)
+            }
+        }
+
+        Spacer(Modifier.height(19.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Eyebrow("Coming up")
+                Spacer(Modifier.height(3.dp))
+                Text("Next on your list", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+            TextButton(onClick = onList, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                Text("See all", color = Pine, fontSize = 10.sp)
+                Icon(Icons.Default.ChevronRight, null, tint = Pine, modifier = Modifier.size(15.dp))
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        if (nextItems.isEmpty()) {
+            EmptyCard(if (items.isEmpty()) "Your list is waiting. Add an item to begin." else "You're all done. Nice work!")
+        } else {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardSurface)
+                    .border(1.dp, Line, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp)
+            ) {
+                nextItems.forEachIndexed { index, item ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(29.dp).clip(RoundedCornerShape(9.dp)).background(Sage), contentAlignment = Alignment.Center) {
+                            Text("${index + 1}", color = Pine, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Body("${item.quantity} ${unitFor(item)} · ${item.category}", size = 9)
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(17.dp))
+                    }
+                    if (index != nextItems.lastIndex) HorizontalDivider(color = Line)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton("Add a grocery item", onClick = onAdd)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Small steps make shopping simpler.",
+            color = Muted,
+            fontSize = 10.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
